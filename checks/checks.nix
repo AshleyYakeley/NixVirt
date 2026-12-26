@@ -1,4 +1,4 @@
-stuff: mklib:
+stuff: mklib: nixosModule:
 let
   lib = mklib stuff;
   teststuff =
@@ -55,6 +55,45 @@ in
   volume-typical = test testlib.volume volume/typical;
 
   virtio-iso = lib.guest-install.virtio-win.iso;
+
+  # Runs the script of the NixOS module on this system. libvirt's test driver
+  # needs neither KVM nor a daemon.
+  nixos-module =
+    let
+      host = stuff.packages.nixos
+        [
+          nixosModule
+          {
+            system.stateVersion = stuff.packages.lib.trivial.release;
+            virtualisation.libvirt =
+              {
+                enable = true;
+                verbose = true;
+                connections."test:///default".domains =
+                  [
+                    {
+                      definition = lib.domain.writeXML
+                        {
+                          type = "test";
+                          # The driver starts with this domain. NixVirt would undefine it if it
+                          # were not declared, with flags that the driver does not support.
+                          name = "test";
+                          uuid = "6695eb01-f6a4-8304-79aa-97f2502e193f";
+                          memory = { count = 64; unit = "MiB"; };
+                          os = { type = "hvm"; };
+                        };
+                      active = true;
+                    }
+                  ];
+              };
+          }
+        ];
+    in
+    stuff.packages.runCommand "nixos-module" { }
+      ''
+        ${host.config.systemd.services.nixvirt.script}
+        echo "pass" > $out
+      '';
 } // stuff.packages.lib.optionalAttrs stuff.packages.stdenv.hostPlatform.isx86_64
   {
     # The Windows template is x86_64 only and names these files, which are
