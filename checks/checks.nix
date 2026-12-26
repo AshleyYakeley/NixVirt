@@ -55,12 +55,15 @@ in
   volume-typical = test testlib.volume volume/typical;
 
   virtio-iso = lib.guest-install.virtio-win.iso;
-
-  ovmf-secboot =
-    stuff.packages.runCommand "ovmf-secboot" { }
-      ''
-        test -f ${stuff.packages.OVMFFull.fd}/FV/OVMF_CODE.ms.fd
-        test -f ${stuff.packages.OVMFFull.fd}/FV/OVMF_VARS.ms.fd
-        echo "pass" > $out
-      '';
-}
+} // stuff.packages.lib.optionalAttrs stuff.packages.stdenv.hostPlatform.isx86_64
+  {
+    # The Windows template is x86_64 only and names these files, which are
+    # AAVMF_*.ms.fd on aarch64
+    ovmf-secboot =
+      stuff.packages.runCommand "ovmf-secboot" { }
+        ''
+          test -f ${stuff.packages.OVMFFull.fd}/FV/OVMF_CODE.ms.fd
+          test -f ${stuff.packages.OVMFFull.fd}/FV/OVMF_VARS.ms.fd
+          echo "pass" > $out
+        '';
+  }
