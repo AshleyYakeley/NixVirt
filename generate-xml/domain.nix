@@ -69,27 +69,58 @@ let
           ])
         ])
 
-        (subelem "os" [ (subattr "firmware" typeString) ]
-          [
-            (elem "type" [ (subattr "arch" typeString) (subattr "machine" typeString) ] (sub "type" typeString))
-            (subelem "loader" [ (subattr "readonly" typeBoolYesNo) (subattr "stateless" typeBoolYesNo) (subattr "secure" typeBoolYesNo) (subattr "type" typeString) ] (sub "path" typePath))
-            (subelem "nvram"
-              [
-                (subattr "template" typePath)
-                (subattr "templateFormat" typeString)
-                (subattr "type" typeString)
-                (subattr "format" typeString)
-              ]
-              (sub "path" typePath))
-            (subelem "boot" [ (subattr "dev" typeString) ] [ ])
-            (subelem "bootmenu" [ (subattr "enable" typeBoolYesNo) ] [ ])
-            (subelem "kernel" [ ] (sub "path" typePath))
-            (subelem "initrd" [ ] (sub "path" typePath))
-            (subelem "init" [ ] typePath)
-            (subelem "initarg" [ ] typeString)
-            (subelem "cmdline" [ ] (sub "options" typeString))
-            (subelem "smbios" [ (subattr "mode" typeString) ] [ ])
-          ]
+        (
+          let
+            osFirmwareAttr = sub "firmware" (f:
+              if builtins.isString f then
+                attr "firmware" typeString f
+              else if builtins.isAttrs f then
+                sub "type" (attr "firmware" typeString) f
+              else
+                builtins.abort ("NixVirt: expected string or set, found " + builtins.typeOf f)
+            );
+            osFirmwareElem = sub "firmware" (f:
+              if builtins.isAttrs f
+                && builtins.hasAttr "feature" f
+                && !(builtins.isNull f.feature)
+                && !(builtins.isList f.feature && f.feature == [ ])
+              then
+                elem "firmware" [ ]
+                  [
+                    (subelem "feature"
+                      [
+                        (subattr "enabled" typeBoolYesNo)
+                        (subattr "name" typeString)
+                      ]
+                      [ ])
+                  ]
+                  f
+              else
+                xml.none
+            );
+          in
+          subelem "os" [ osFirmwareAttr ]
+            [
+              (elem "type" [ (subattr "arch" typeString) (subattr "machine" typeString) ] (sub "type" typeString))
+              osFirmwareElem
+              (subelem "loader" [ (subattr "readonly" typeBoolYesNo) (subattr "stateless" typeBoolYesNo) (subattr "secure" typeBoolYesNo) (subattr "type" typeString) ] (sub "path" typePath))
+              (subelem "nvram"
+                [
+                  (subattr "template" typePath)
+                  (subattr "templateFormat" typeString)
+                  (subattr "type" typeString)
+                  (subattr "format" typeString)
+                ]
+                (sub "path" typePath))
+              (subelem "boot" [ (subattr "dev" typeString) ] [ ])
+              (subelem "bootmenu" [ (subattr "enable" typeBoolYesNo) ] [ ])
+              (subelem "kernel" [ ] (sub "path" typePath))
+              (subelem "initrd" [ ] (sub "path" typePath))
+              (subelem "init" [ ] typePath)
+              (subelem "initarg" [ ] typeString)
+              (subelem "cmdline" [ ] (sub "options" typeString))
+              (subelem "smbios" [ (subattr "mode" typeString) ] [ ])
+            ]
         )
         (subelem "memoryBacking" [ ]
           [

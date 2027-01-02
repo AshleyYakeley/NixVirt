@@ -49,6 +49,8 @@ in
   domain-issues = test testlib.domain domain/issues;
   domain-schema-valid = test testlib.domain domain/schema-valid;
   domain-schema-valid-validate = validate "domain" testlib.domain domain/schema-valid;
+  domain-efi-firmware-features = test testlib.domain domain/efi-firmware-features;
+  domain-efi-firmware-features-validate = validate "domain" testlib.domain domain/efi-firmware-features;
 
   pool-empty = test testlib.pool pool/empty;
 
