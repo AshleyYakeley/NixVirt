@@ -128,18 +128,16 @@ class DomainConnection(ObjectConnection):
         lvobj.undefineFlags(flags=flags)
     def _fixDefinitionETree(self,objid,specDefETree):
         interfaces = specDefETree.xpath("/domain/devices/interface")
-        index = 0
-        for interface in interfaces:
-            addresses = interface.xpath("/interface/mac/@address")
+        changed = False
+        for index, interface in enumerate(interfaces):
+            addresses = interface.xpath("mac/@address")
             if len(addresses) == 0:
                 addr = self._assignMacAddress(objid,index)
                 mac = lxml.etree.Element("mac")
                 mac.attrib["address"] = addr
                 interface.append(mac)
-            index += 1
-            return specDefETree
-        else:
-            return None
+                changed = True
+        return specDefETree if changed else None
     def _relevantDefETree(self,specDefXML,defETree):
         specDefETree = xmlToETree(specDefXML)
         def sortnode(p):
