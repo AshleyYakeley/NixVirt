@@ -122,6 +122,11 @@ Note that NixOS already has options under `virtualisation.libvirtd` for controll
 The same as above, as a Home Manager module, except that `virtualisation.libvirtd.enable` must already be switched on in NixOS.
 You may want to use `"qemu:///session"` for the connection.
 
+### `systemManagerModules.default`
+
+The same as `nixosModules.default`, as a [system-manager](https://github.com/numtide/system-manager) module for non-NixOS Linux distributions.
+It omits `virtualisation.libvirtd` (assuming `libvirtd.service` is managed by the host distribution), adds the `nixvirt` service to `system-manager.target`, and defaults to `"qemu:///system"`.
+
 ### `apps.<system>.virtdeclare`
 
 `virtdeclare` is a command-line tool for defining and controlling libvirt objects idempotently, used by the modules.
