@@ -26,11 +26,11 @@ Add NixVirt to your own `flake.nix`:
 You should probably use `inputs.nixpkgs.follows` to keep NixVirt stuff at the same version as your system software,
 to prevent various version incompatibilities.
 
-These are the available outputs:
+These are the available outputs, where `<system>` is `x86_64-linux` or `aarch64-linux`:
 
 ### `nixosModules.default`
 
-A NixOS module with these options:
+A NixOS module, for hosts of either system, with these options:
 
 * `virtualisation.libvirt.enable` (bool, default `false`)  
 Whether to use NixVirt.
@@ -122,7 +122,7 @@ Note that NixOS already has options under `virtualisation.libvirtd` for controll
 The same as above, as a Home Manager module, except that `virtualisation.libvirtd.enable` must already be switched on in NixOS.
 You may want to use `"qemu:///session"` for the connection.
 
-### `apps.x86_64-linux.virtdeclare`
+### `apps.<system>.virtdeclare`
 
 `virtdeclare` is a command-line tool for defining and controlling libvirt objects idempotently, used by the modules.
 
@@ -157,13 +157,15 @@ Currently `virtdeclare` only controls libvirt domains and networks.
 * If an existing object is redefined, and the definition differs, and the object is active,
 and `--state inactive` is not specified, then `virtdeclare` will deactivate and reactivate the object with the new definition.
 
-### `packages.x86_64-linux.default`
+### `packages.<system>.default`
 
 A package containing `virtdeclare`.
 
 ### `lib`
 
 Functions for creating libvirt object definition XML from Nix sets.
+
+These use `x86_64-linux` packages. On an `aarch64-linux` host, instead of `writeXML`, write the string that `getXML` returns with your own packages, such as `pkgs.writeText "name.xml" (nixvirt.lib.domain.getXML { ... })`.
 
 #### `lib.domain.getXML`
 

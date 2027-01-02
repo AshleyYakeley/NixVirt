@@ -1,7 +1,8 @@
-{ packages, moduleHelperFile }:
+bySystem:
 let
-  module = isHomeManager: { config, lib, ... }:
+  module = isHomeManager: { config, lib, pkgs, ... }:
     let
+      inherit (bySystem.${pkgs.stdenv.hostPlatform.system}) packages moduleHelperFile;
       cfg = config.virtualisation.libvirt;
       defaultConnectionURI = if isHomeManager then "qemu:///session" else "qemu:///system";
       mkObjectOption = with lib.types; { singular, plural, extraOptions ? { } }: lib.mkOption

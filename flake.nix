@@ -14,72 +14,88 @@
 
   outputs = { self, nixpkgs }:
     let
-      packages = import nixpkgs { system = "x86_64-linux"; };
+      systems = [ "x86_64-linux" "aarch64-linux" ];
 
-      python = packages.python3;
+      bySystem = nixpkgs.lib.genAttrs systems (system:
+        let
+          packages = import nixpkgs { inherit system; };
 
-      nixvirtPythonModulePackage = packages.runCommand "nixvirtPythonModulePackage" { }
-        ''
-          mkdir  -p $out/${python.sitePackages}/
-          ln -s ${tool/nixvirt.py} $out/${python.sitePackages}/nixvirt.py
-        '' // { pythonModule = python; };
+          python = packages.python3;
 
-      pythonInterpreterPackage = libvirt: python.withPackages (ps:
-        [
-          (ps.libvirt.override { inherit libvirt; })
-          ps.lxml
-          ps.xmldiff
-          nixvirtPythonModulePackage
-        ]);
+          nixvirtPythonModulePackage = packages.runCommand "nixvirtPythonModulePackage" { }
+            ''
+              mkdir  -p $out/${python.sitePackages}/
+              ln -s ${tool/nixvirt.py} $out/${python.sitePackages}/nixvirt.py
+            '' // { pythonModule = python; };
 
-      setShebang = name: path: libvirt: packages.runCommand name { }
-        ''
-          sed -e "1s|.*|\#\!${pythonInterpreterPackage libvirt}/bin/python3|" ${path} > $out
-          chmod 755 $out
-        '';
+          pythonInterpreterPackage = libvirt: python.withPackages (ps:
+            [
+              (ps.libvirt.override { inherit libvirt; })
+              ps.lxml
+              ps.xmldiff
+              nixvirtPythonModulePackage
+            ]);
 
-      virtdeclareFile = setShebang "virtdeclare" tool/virtdeclare;
-      moduleHelperFile = setShebang "nixvirt-module-helper" tool/nixvirt-module-helper;
+          setShebang = name: path: libvirt: packages.runCommand name { }
+            ''
+              sed -e "1s|.*|\#\!${pythonInterpreterPackage libvirt}/bin/python3|" ${path} > $out
+              chmod 755 $out
+            '';
+        in
+        {
+          inherit packages;
+          virtdeclareFile = setShebang "virtdeclare" tool/virtdeclare;
+          moduleHelperFile = setShebang "nixvirt-module-helper" tool/nixvirt-module-helper;
+        });
+
+      eachSystem = f: builtins.mapAttrs (system: f) bySystem;
 
       mklib = import ./lib.nix;
 
-      modules = import ./modules.nix { inherit packages moduleHelperFile; };
-
-      stuff = { inherit packages; };
+      modules = import ./modules.nix bySystem;
     in
     {
-      lib = mklib stuff;
+      lib = mklib { inherit (bySystem.x86_64-linux) packages; };
 
-      apps.x86_64-linux.virtdeclare =
+      apps = eachSystem ({ packages, virtdeclareFile, moduleHelperFile }:
         {
-          type = "app";
-          program = "${virtdeclareFile packages.libvirt}";
-        };
+          virtdeclare =
+            {
+              type = "app";
+              program = "${virtdeclareFile packages.libvirt}";
+            };
 
-      # for debugging
-      apps.x86_64-linux.nixvirt-module-helper =
+          # for debugging
+          nixvirt-module-helper =
+            {
+              type = "app";
+              program = "${moduleHelperFile packages.libvirt}";
+            };
+        });
+
+      formatter = eachSystem ({ packages, ... }: packages.nixpkgs-fmt);
+
+      packages = eachSystem ({ packages, virtdeclareFile, ... }:
         {
-          type = "app";
-          program = "${moduleHelperFile packages.libvirt}";
-        };
-
-      formatter.x86_64-linux = packages.nixpkgs-fmt;
-
-      packages.x86_64-linux.default = packages.runCommand "NixVirt" { }
-        ''
-          mkdir -p $out/bin
-          ln -s ${virtdeclareFile packages.libvirt} $out/bin/virtdeclare
-        '';
+          default = packages.runCommand "NixVirt" { }
+            ''
+              mkdir -p $out/bin
+              ln -s ${virtdeclareFile packages.libvirt} $out/bin/virtdeclare
+            '';
+        });
 
       homeModules.default = modules.homeModule;
 
       nixosModules.default = modules.nixosModule;
 
-      checks.x86_64-linux = import checks/checks.nix stuff mklib;
+      checks = eachSystem ({ packages, ... }: import checks/checks.nix { inherit packages; } mklib modules.nixosModule);
 
-      devShells.x86_64-linux.default = packages.mkShell
+      devShells = eachSystem ({ packages, ... }:
         {
-          buildInputs = with packages; [ bashInteractive just ];
-        };
+          default = packages.mkShell
+            {
+              buildInputs = with packages; [ bashInteractive just ];
+            };
+        });
     };
 }
