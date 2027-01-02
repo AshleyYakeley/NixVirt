@@ -43,7 +43,7 @@
             '';
         in
         {
-          inherit packages;
+          inherit packages pythonInterpreterPackage;
           virtdeclareFile = setShebang "virtdeclare" tool/virtdeclare;
           moduleHelperFile = setShebang "nixvirt-module-helper" tool/nixvirt-module-helper;
         });
@@ -57,7 +57,7 @@
     {
       lib = mklib { inherit (bySystem.x86_64-linux) packages; };
 
-      apps = eachSystem ({ packages, virtdeclareFile, moduleHelperFile }:
+      apps = eachSystem ({ packages, virtdeclareFile, moduleHelperFile, ... }:
         {
           virtdeclare =
             {
@@ -88,7 +88,8 @@
 
       nixosModules.default = modules.nixosModule;
 
-      checks = eachSystem ({ packages, ... }: import checks/checks.nix { inherit packages; } mklib modules.nixosModule);
+      checks = eachSystem ({ packages, pythonInterpreterPackage, ... }:
+        import checks/checks.nix { inherit packages pythonInterpreterPackage; } mklib modules.nixosModule);
 
       devShells = eachSystem ({ packages, ... }:
         {

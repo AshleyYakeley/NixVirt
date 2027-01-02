@@ -96,6 +96,13 @@ in
         ${host.config.systemd.services.nixvirt.script}
         echo "pass" > $out
       '';
+
+  nixvirt-python =
+    stuff.packages.runCommand "nixvirt-python" { }
+      ''
+        ${stuff.pythonInterpreterPackage stuff.packages.libvirt}/bin/python3 -m unittest discover -s ${../tool} -p 'test_*.py' -v
+        echo "pass" > $out
+      '';
 } // stuff.packages.lib.optionalAttrs stuff.packages.stdenv.hostPlatform.isx86_64
   {
     # The Windows template is x86_64 only and names these files, which are

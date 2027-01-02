@@ -1,4 +1,4 @@
-import sys, uuid, hashlib, lxml, xmldiff.main, xmldiff.formatting, libvirt
+import sys, uuid, hashlib, copy, lxml, xmldiff.main, xmldiff.formatting, libvirt
 
 # Switch off annoying libvirt stderr messages
 # https://stackoverflow.com/a/45543887
@@ -98,6 +98,9 @@ class ObjectConnection:
     def _relevantDefETree(self,specDefXML,defETree):
         pass
 
+    def _tryLiveUpdate(self,vobject,newDefETree):
+        return False
+
 class DomainConnection(ObjectConnection):
     def __init__(self,session):
         ObjectConnection.__init__(self,"domain",session)
@@ -190,6 +193,91 @@ class NetworkConnection(ObjectConnection):
                 specDefETree.append(mac)
                 return specDefETree
         return None
+    @staticmethod
+    def _stripDhcpHosts(defETree):
+        stripped = copy.deepcopy(defETree)
+        for elem in stripped.iter():
+            elem.tail = ""
+        for host in stripped.xpath("/network/ip/dhcp/host"):
+            host.getparent().remove(host)
+        for dhcp in stripped.xpath("/network/ip/dhcp"):
+            if len(dhcp) == 0 and len(dhcp.attrib) == 0 and (dhcp.text is None or dhcp.text.strip() == ""):
+                dhcp.getparent().remove(dhcp)
+            elif dhcp.text is not None and dhcp.text.strip() == "":
+                dhcp.text = None
+        for ip in stripped.xpath("/network/ip"):
+            if ip.text is not None and ip.text.strip() == "":
+                ip.text = None
+        return stripped
+    @staticmethod
+    def _stripRuntimeAttrs(defETree):
+        for path in ("/network", "/network/forward/interface", "/network/forward/address"):
+            for elem in defETree.xpath(path):
+                elem.attrib.pop("connections", None)
+    @staticmethod
+    def _canonicalHostKey(hostElem):
+        elem = copy.deepcopy(hostElem)
+        for node in elem.iter():
+            node.tail = ""
+            if node.text is not None and node.text.strip() == "":
+                node.text = None
+        return lxml.etree.tostring(elem, method="c14n")
+    @staticmethod
+    def _hostXML(hostElem):
+        elem = copy.deepcopy(hostElem)
+        elem.tail = None
+        return eTreeToXML(elem)
+    def _tryLiveUpdate(self,vobject,newDefETree):
+        try:
+            liveDefETree = xmlToETree(vobject._lvobj.XMLDesc(flags=0))
+        except libvirt.libvirtError as err:
+            vobject.vreport("live update failed to read live XML, falling back to restart: " + str(err))
+            return False
+        liveStripped = self._stripDhcpHosts(liveDefETree)
+        self._stripRuntimeAttrs(liveStripped)
+        newStripped = self._stripDhcpHosts(newDefETree)
+        if len(xmldiff.main.diff_trees(liveStripped,newStripped)) > 0:
+            return False
+        liveIPs = liveDefETree.xpath("/network/ip")
+        newIPs = newDefETree.xpath("/network/ip")
+        if len(liveIPs) != len(newIPs):
+            return False
+        deletes = []
+        adds = []
+        for parent_index, (liveIP, newIP) in enumerate(zip(liveIPs, newIPs)):
+            liveHosts = liveIP.xpath("dhcp/host")
+            newHosts = newIP.xpath("dhcp/host")
+            liveKeys = {self._canonicalHostKey(h) for h in liveHosts}
+            newKeys = {self._canonicalHostKey(h) for h in newHosts}
+            for host in liveHosts:
+                if self._canonicalHostKey(host) not in newKeys:
+                    deletes.append((parent_index, self._hostXML(host)))
+            for host in newHosts:
+                if self._canonicalHostKey(host) not in liveKeys:
+                    adds.append((parent_index, self._hostXML(host)))
+        try:
+            for parent_index, hostXML in deletes:
+                vobject.vreport(f"live update: deleting DHCP host on ip[{parent_index}]: {hostXML}")
+                vobject._lvobj.update(
+                    libvirt.VIR_NETWORK_UPDATE_COMMAND_DELETE,
+                    libvirt.VIR_NETWORK_SECTION_IP_DHCP_HOST,
+                    parent_index,
+                    hostXML,
+                    libvirt.VIR_NETWORK_UPDATE_AFFECT_LIVE,
+                )
+            for parent_index, hostXML in adds:
+                vobject.vreport(f"live update: adding DHCP host on ip[{parent_index}]: {hostXML}")
+                vobject._lvobj.update(
+                    libvirt.VIR_NETWORK_UPDATE_COMMAND_ADD_LAST,
+                    libvirt.VIR_NETWORK_SECTION_IP_DHCP_HOST,
+                    parent_index,
+                    hostXML,
+                    libvirt.VIR_NETWORK_UPDATE_AFFECT_LIVE,
+                )
+        except libvirt.libvirtError as err:
+            vobject.vreport("live update failed, falling back to restart: " + str(err))
+            return False
+        return True
 
 # https://libvirt.org/html/libvirt-libvirt-storage.html
 class PoolConnection(ObjectConnection):
@@ -391,7 +479,10 @@ class ObjectSpec:
                             if self.oc.session.verbose:
                                 difftext = xmldiff.main.diff_trees(oldDefETree,newDefETree,formatter=xmldiff.formatting.DiffFormatter())
                                 self.vreport("changed:\n" + difftext)
-                            self.subject._deactivate()
+                            if self.subject.isActive() and self.oc._tryLiveUpdate(newvobject,newDefETree):
+                                self.vreport("live updated")
+                            else:
+                                self.subject._deactivate()
                         else:
                             self.vreport("unchanged")
                 self.subject = newvobject
