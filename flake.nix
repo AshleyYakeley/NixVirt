@@ -88,6 +88,8 @@
 
       nixosModules.default = modules.nixosModule;
 
+      systemManagerModules.default = modules.systemManagerModule;
+
       checks = eachSystem ({ packages, ... }: import checks/checks.nix { inherit packages; } mklib modules.nixosModule);
 
       devShells = eachSystem ({ packages, ... }:

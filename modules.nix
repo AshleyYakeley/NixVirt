@@ -1,10 +1,11 @@
 bySystem:
 let
-  module = isHomeManager: { config, lib, pkgs, ... }:
+  concatStr = builtins.concatStringsSep "";
+  concatStrMap = f: x: concatStr (builtins.map f x);
+
+  commonModule = { lib, pkgs, ... }:
     let
-      inherit (bySystem.${pkgs.stdenv.hostPlatform.system}) packages moduleHelperFile;
-      cfg = config.virtualisation.libvirt;
-      defaultConnectionURI = if isHomeManager then "qemu:///session" else "qemu:///system";
+      inherit (bySystem.${pkgs.stdenv.hostPlatform.system}) packages;
       mkObjectOption = with lib.types; { singular, plural, extraOptions ? { } }: lib.mkOption
         {
           type = nullOr (listOf (submodule
@@ -119,63 +120,100 @@ let
                       };
                   });
               default = { };
-              description = "set of objects, keyed by hypervisor connection URI (e.g. \"" + defaultConnectionURI + "\")";
+              description = "set of objects, keyed by hypervisor connection URI (e.g. \"qemu:///system\" or \"qemu:///session\")";
             };
         };
+    };
 
+  activationFor = { packages, moduleHelperFile, ... }: cfg:
+    let
+      scriptForConnection = with builtins; connection:
+        let
+          opts = getAttr connection cfg.connections;
+          jsonFile = packages.writeText "nixvirt module script" (builtins.toJSON opts);
+          verboseFlag = if cfg.verbose then "-v" else "";
+        in
+        "${moduleHelperFile cfg.package} ${verboseFlag} --connect ${connection} ${jsonFile}\n";
+
+      extraPackages = [ packages.qemu-utils ] ++ (if cfg.swtpm.enable then [ packages.swtpm ] else [ ]);
+      extraPaths = concatStrMap (p: "${p}/bin:") extraPackages;
+      script = "PATH=${extraPaths}$PATH\n" + concatStrMap scriptForConnection (builtins.attrNames cfg.connections);
+    in
+    {
+      inherit extraPackages script;
+    };
+
+  systemdModule = { config, lib, pkgs, ... }:
+    let
+      cfg = config.virtualisation.libvirt;
+      activation = activationFor bySystem.${pkgs.stdenv.hostPlatform.system} cfg;
+    in
+    {
+      imports = [ commonModule ];
       config = lib.mkIf cfg.enable
-        (
-          let
-            concatStr = builtins.concatStringsSep "";
-            concatStrMap = f: x: concatStr (builtins.map f x);
-
-            scriptForConnection = with builtins; connection:
-              let
-                opts = getAttr connection cfg.connections;
-                jsonFile = packages.writeText "nixvirt module script" (builtins.toJSON opts);
-                verboseFlag = if cfg.verbose then "-v" else "";
-              in
-              "${moduleHelperFile cfg.package} ${verboseFlag} --connect ${connection} ${jsonFile}\n";
-
-            extraPackages = [ packages.qemu-utils ] ++ (if cfg.swtpm.enable then [ packages.swtpm ] else [ ]);
-            extraPaths = concatStrMap (p: "${p}/bin:") extraPackages;
-            script = "PATH=${extraPaths}$PATH\n" + concatStrMap scriptForConnection (builtins.attrNames cfg.connections);
-          in
-          if isHomeManager
-          then
+        {
+          systemd.services.nixvirt =
             {
-              home.packages = extraPackages;
-              home.activation.NixVirt = lib.hm.dag.entryAfter [ "installPackages" ] script;
-            }
-          else
+              enable = true;
+              serviceConfig.Type = "oneshot";
+              description = "Configure libvirt objects";
+              requires = [ "libvirtd.service" ];
+              after = [ "libvirtd.service" ];
+              inherit (activation) script;
+            };
+        };
+    };
+
+  homeModule = { config, lib, pkgs, ... }:
+    let
+      cfg = config.virtualisation.libvirt;
+      activation = activationFor bySystem.${pkgs.stdenv.hostPlatform.system} cfg;
+    in
+    {
+      imports = [ commonModule ];
+      config = lib.mkIf cfg.enable
+        {
+          home.packages = activation.extraPackages;
+          home.activation.NixVirt = lib.hm.dag.entryAfter [ "installPackages" ] activation.script;
+        };
+    };
+
+  systemManagerModule = { config, lib, ... }:
+    {
+      imports = [ systemdModule ];
+      config = lib.mkIf config.virtualisation.libvirt.enable
+        {
+          systemd.services.nixvirt.wantedBy = [ "system-manager.target" ];
+        };
+    };
+
+  nixosModule = { config, lib, pkgs, ... }:
+    let
+      systemPackages = bySystem.${pkgs.stdenv.hostPlatform.system};
+      inherit (systemPackages) packages;
+      cfg = config.virtualisation.libvirt;
+    in
+    {
+      imports = [ systemdModule ];
+      config = lib.mkIf cfg.enable
+        {
+          environment.systemPackages = (activationFor systemPackages cfg).extraPackages;
+          systemd.services.nixvirt.wantedBy = [ "multi-user.target" ];
+          virtualisation.libvirtd =
             {
-              environment.systemPackages = extraPackages;
-              virtualisation.libvirtd =
-                {
-                  enable = true;
-                  package = lib.mkDefault cfg.package;
-                  qemu.swtpm =
-                    if cfg.swtpm.enable then
-                      {
-                        enable = true;
-                        package = packages.swtpm;
-                      }
-                    else { };
-                };
-              systemd.services.nixvirt =
-                {
-                  serviceConfig.Type = "oneshot";
-                  description = "Configure libvirt objects";
-                  wantedBy = [ "multi-user.target" ];
-                  requires = [ "libvirtd.service" ];
-                  after = [ "libvirtd.service" ];
-                  inherit script;
-                };
-            }
-        );
+              enable = true;
+              package = lib.mkDefault cfg.package;
+              qemu.swtpm =
+                if cfg.swtpm.enable then
+                  {
+                    enable = true;
+                    package = packages.swtpm;
+                  }
+                else { };
+            };
+        };
     };
 in
 {
-  nixosModule = module false;
-  homeModule = module true;
+  inherit nixosModule homeModule systemManagerModule;
 }
